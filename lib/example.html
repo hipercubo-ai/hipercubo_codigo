@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hipercubo_codigo.js · which programming language is this?</title>
+<style>
+  body { font-family: Inter, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; background: #faf9f5; color: #1f1e1d;
+    max-width: 920px; margin: 48px auto; padding: 0 22px; line-height: 1.55; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  .muted { color: #8a8880; }
+  .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 26px; margin-top: 24px; align-items: start; }
+  h3 { margin: 36px 0 12px; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 260px; font: 13.5px/1.5 ui-monospace, Menlo, monospace;
+    padding: 14px; border: 1px solid #e4e2da; border-radius: 12px; background: #fff; resize: vertical; tab-size: 4; }
+  .card { background: #fff; border: 1px solid #e4e2da; border-radius: 12px; padding: 18px 20px; }
+  .label { font-size: 13px; color: #8a8880; }
+  .top { font-size: 30px; font-weight: 600; letter-spacing: -0.02em; }
+  .meta { font-size: 13px; color: #8a8880; margin-bottom: 12px; }
+  .row { display: grid; grid-template-columns: 92px 1fr 52px; gap: 10px; align-items: center; font-size: 14px; margin: 7px 0; }
+  .track { height: 10px; background: #f0eee8; border-radius: 5px; overflow: hidden; }
+  .fill { height: 100%; background: #D85A30; border-radius: 5px; }
+  .v { text-align: right; font-variant-numeric: tabular-nums; }
+  .samples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  button { font: inherit; font-size: 13px; border: 1px solid #e4e2da; background: #fff; border-radius: 99px; padding: 4px 12px; cursor: pointer; }
+  button:hover { border-color: #1f1e1d; }
+  pre { background: #1f1e1d; color: #f0eee8; border-radius: 12px; padding: 16px 18px; font-size: 13px; white-space: pre-wrap; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<h1>hipercubo_codigo.js</h1>
+<div class="muted">Which programming language is this? One neuron (an 8D hypercube), one face per language, one file, no dependencies.</div>
+
+<div class="grid">
+  <div>
+    <textarea id="code" spellcheck="false" aria-label="Code"></textarea>
+    <div class="samples" id="samples"></div>
+  </div>
+  <div class="card">
+    <div class="label">hipercubo_codigo.js · 16 languages</div>
+    <div class="top" id="top">…</div>
+    <div class="meta" id="meta"></div>
+    <div id="bars"></div>
+  </div>
+</div>
+
+<h3>Use it</h3>
+<pre>&lt;script src="hipercubo_codigo.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  const r = HipercuboCodigo.detect("fn main() { println!(\"hi\"); }");
+  // r.language → "rust", r.name → "Rust", r.confidence, r.all
+&lt;/script&gt;</pre>
+
+<script src="hipercubo_codigo.js"></script>
+<script>
+  const SAMPLES = {
+    Python: "def fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a\n\nprint([fib(i) for i in range(10)])",
+    JavaScript: "const items = await fetch('/api/items').then(r => r.json());\ndocument.querySelector('#list').innerHTML =\n  items.map(i => `<li>${i.name}</li>`).join('');",
+    TypeScript: "interface User {\n  id: number;\n  name: string;\n}\n\nexport function greet(user: User): string {\n  return `Hello, ${user.name}`;\n}",
+    Go: "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tch := make(chan int)\n\tgo func() { ch <- 42 }()\n\tfmt.Println(<-ch)\n}",
+    Rust: "fn main() {\n    let v: Vec<i32> = (1..=5).map(|x| x * x).collect();\n    println!(\"{:?}\", v);\n}",
+    Java: "public class Hello {\n    public static void main(String[] args) {\n        System.out.println(\"Hello\");\n    }\n}",
+    C: "#include <stdio.h>\n\nint main(void) {\n    char buf[64];\n    snprintf(buf, sizeof buf, \"%d\", 42);\n    puts(buf);\n    return 0;\n}",
+    "C++": "#include <vector>\n#include <iostream>\n\nint main() {\n    std::vector<int> v{1, 2, 3};\n    for (auto& x : v) std::cout << x << '\\n';\n}",
+    Ruby: "class Greeter\n  def initialize(name)\n    @name = name\n  end\n\n  def greet\n    puts \"Hello, #{@name}!\"\n  end\nend",
+    Shell: "#!/bin/sh\nset -e\nfor f in *.log; do\n  [ -f \"$f\" ] || continue\n  gzip \"$f\"\ndone",
+    SQL: "SELECT u.name, COUNT(o.id) AS orders\nFROM users u\nLEFT JOIN orders o ON o.user_id = u.id\nGROUP BY u.name\nORDER BY orders DESC;",
+    HTML: "<!DOCTYPE html>\n<html>\n<head><title>Hi</title></head>\n<body>\n  <p class=\"lead\">Hello <a href=\"/\">home</a></p>\n</body>\n</html>",
+    CSS: ".card {\n  display: flex;\n  padding: 12px 16px;\n  border-radius: 8px;\n}\n.card:hover { background: #f5f5f5; }",
+    JSON: "{\n  \"name\": \"demo\",\n  \"version\": \"1.0.0\",\n  \"tags\": [\"a\", \"b\"],\n  \"private\": true\n}",
+    YAML: "name: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: make test",
+    Markdown: "# Install\n\nRun the script:\n\n```bash\n./install.sh\n```\n\n- fast\n- **small**",
+  };
+  const code = document.getElementById("code");
+  const samples = document.getElementById("samples");
+  for (const [name, text] of Object.entries(SAMPLES)) {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.onclick = () => { code.value = text; run(); };
+    samples.appendChild(b);
+  }
+  function run() {
+    if (!code.value.trim()) { document.getElementById("top").textContent = "…"; document.getElementById("bars").innerHTML = ""; return; }
+    const t0 = performance.now();
+    const r = HipercuboCodigo.detect(code.value);
+    const ms = performance.now() - t0;
+    document.getElementById("top").textContent = r.name;
+    document.getElementById("meta").textContent = `${(r.confidence * 100).toFixed(1)}% · ${ms.toFixed(2)} ms · file ${kb(SIZE)}, no runtime`;
+    document.getElementById("bars").innerHTML = r.all.slice(0, 5).map(x =>
+      `<div class="row"><span>${x.name}</span><div class="track"><div class="fill" style="width:${(x.p * 100).toFixed(1)}%"></div></div><span class="v">${(x.p * 100).toFixed(1)}%</span></div>`).join("");
+  }
+  const kb = b => b > 1e6 ? (b / 1e6).toFixed(2) + " MB" : Math.round(b / 1e3) + " KB";
+  let SIZE = 0;
+  fetch("hipercubo_codigo.js", { method: "HEAD" }).then(r => { SIZE = +r.headers.get("content-length") || 0; run(); }).catch(() => {});
+  code.addEventListener("input", run);
+  code.value = SAMPLES.Rust;
+  run();
+</script>
+</body>
+</html>

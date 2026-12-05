@@ -1,0 +1,6 @@
+data/
+*.pt
+__pycache__/
+.DS_Store
+train.log
+private/

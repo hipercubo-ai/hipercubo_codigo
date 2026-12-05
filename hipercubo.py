@@ -1,0 +1,118 @@
+"""
+Hipercubo: a neuron in which the class is the face the energy drains through.
+
+The neuron is a hypercube of cells in d dimensions (side n, n^d cells). Each
+cell splits the energy it receives among its 2d neighbours according to
+softmax(logits), the only parameters of the hypercube. Energy that crosses the
+border leaves through one of the 2d faces. The fraction that leaves through
+each face is the answer. There is no layer after it: face = class.
+
+Input. Each piece of the input (an integer id: a hashed n-gram, a token,
+anything) picks a row of a table. The row says where the piece deposits
+energy in the hypercube: a center (d numbers), a width and a dose. The piece
+becomes a gaussian blob of energy, and the input is the sum of the blobs.
+
+Training. Everything is differentiable: the table learns where each piece
+lands, and the cells learn where to send the energy that lands on them.
+
+    python3 hipercubo.py        # checks that energy is conserved
+
+Same neuron as https://github.com/hipercubo-ai/hipercubo
+"""
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+def step(e, p, d):
+    """One routing step.
+
+    e: energy (B, n, …, n). p: (1, 2d, n, …, n), fraction sent in each direction
+    (+axis0, −axis0, +axis1, …). Returns the energy that stayed inside and the
+    energy that left through each face (B, 2d).
+    """
+    new = torch.zeros_like(e)
+    out = []
+    for a in range(d):
+        axis, n = a + 1, e.shape[a + 1]
+        plus, minus = e * p[:, 2 * a], e * p[:, 2 * a + 1]
+        out.append(plus.narrow(axis, n - 1, 1).flatten(1).sum(-1))    # crossed face +a
+        out.append(minus.narrow(axis, 0, 1).flatten(1).sum(-1))       # crossed face −a
+        new.narrow(axis, 1, n - 1).add_(plus.narrow(axis, 0, n - 1))
+        new.narrow(axis, 0, n - 1).add_(minus.narrow(axis, 1, n - 1))
+    return new, torch.stack(out, -1)
+
+
+class Hipercubo(nn.Module):
+    def __init__(self, d, n=2, steps=20):
+        super().__init__()
+        self.d, self.n, self.steps = d, n, steps
+        self.logits = nn.Parameter(torch.randn((2 * d,) + (n,) * d) * 0.1)
+
+    def forward(self, e):
+        """Fraction of the energy that leaves through each face (B, 2d)."""
+        total = e.flatten(1).sum(-1, keepdim=True).clamp_min(1e-8)
+        p = F.softmax(self.logits, 0)[None]
+        score = e.new_zeros(e.shape[0], 2 * self.d)
+        for _ in range(self.steps):
+            e, left = step(e, p, self.d)
+            score = score + left
+        return score / total
+
+    def matrix(self):
+        """(cells, 2d): where the energy born in each cell drains to.
+
+        Routing is linear in the energy, so the whole trip compiles to a
+        matrix: one pass per batch instead of one per sample.
+        """
+        cells = self.n ** self.d
+        return self(torch.eye(cells).view(cells, *[self.n] * self.d))
+
+
+class Neuron(nn.Module):
+    """Pieces → blobs of energy → hypercube → faces."""
+
+    def __init__(self, d=8, n=2, steps=20, classes=16, buckets=200_000, spread=0.3):
+        super().__init__()
+        assert classes <= 2 * d, f"{classes} classes do not fit in the {2 * d} faces of a {d}D hypercube"
+        self.d, self.n, self.classes = d, n, classes
+        self.hipercubo = Hipercubo(d, n, steps)
+        self.table = nn.Embedding(buckets, d + 2)        # per piece: center (d), width, dose
+        with torch.no_grad():
+            self.table.weight[:, :d].normal_(0, spread)
+            self.table.weight[:, d:].zero_()
+        self.scale = nn.Parameter(torch.tensor(10.0))    # temperature of the answer
+        axes = torch.meshgrid(*[torch.arange(n, dtype=torch.float32) - (n - 1) / 2] * d, indexing="ij")
+        self.register_buffer("pos", torch.stack(axes, -1).view(-1, d))    # (cells, d)
+
+    def blob(self, P):
+        """Parameters (T, d + 2) → energy (T, cells): a gaussian whose mass is the dose."""
+        d, n = self.d, self.n
+        center = torch.tanh(P[:, :d]) * (n - 1) / 2
+        width = 0.4 + F.softplus(P[:, d]) * n / 4
+        dose = F.softplus(P[:, d + 1])
+        dist2 = (self.pos ** 2).sum(-1)[None] - 2 * center @ self.pos.T + (center ** 2).sum(-1, keepdim=True)
+        f = torch.exp(-dist2 / (2 * width[:, None] ** 2))
+        return f / f.sum(-1, keepdim=True) * dose[:, None]
+
+    def forward(self, pieces, sample, B):
+        """pieces: ids (T,), sample: which sample each piece belongs to (T,), B: number of samples."""
+        m = self.blob(self.table(pieces))
+        e = m.new_zeros(B, m.shape[1]).index_add_(0, sample, m)
+        frac = e @ self.hipercubo.matrix() / e.sum(-1, keepdim=True).clamp_min(1e-8)
+        return frac[:, :self.classes] * self.scale
+
+
+def batch(samples):
+    """List of samples (each a list of ids) → input of the Neuron."""
+    ids = [i for s in samples for i in s]
+    owner = [k for k, s in enumerate(samples) for _ in s]
+    return torch.tensor(ids), torch.tensor(owner), len(samples)
+
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    for d in (2, 4, 8):
+        M = Hipercubo(d, n=2, steps=40).matrix()
+        print(f"{d}D · {2 ** d:>3} cells · {2 * d:>2} faces · energy that leaves: "
+              f"{M.sum(-1).min():.4f} to {M.sum(-1).max():.4f} (1 = all of it)")
