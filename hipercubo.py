@@ -15,7 +15,7 @@ becomes a gaussian blob of energy, and the input is the sum of the blobs.
 Training. Everything is differentiable: the table learns where each piece
 lands, and the cells learn where to send the energy that lands on them.
 
-    python3 hipercubo.py        # checks that energy is conserved
+    python3 hipercubo.py        # checks that energy is conserved with the default steps
 
 Same neuron as https://github.com/hipercubo-ai/hipercubo
 """
@@ -66,7 +66,8 @@ class Hipercubo(nn.Module):
         matrix: one pass per batch instead of one per sample.
         """
         cells = self.n ** self.d
-        return self(torch.eye(cells).view(cells, *[self.n] * self.d))
+        eye = torch.eye(cells, device=self.logits.device, dtype=self.logits.dtype)
+        return self(eye.view(cells, *[self.n] * self.d))
 
 
 class Neuron(nn.Module):
@@ -92,8 +93,8 @@ class Neuron(nn.Module):
         width = 0.4 + F.softplus(P[:, d]) * n / 4
         dose = F.softplus(P[:, d + 1])
         dist2 = (self.pos ** 2).sum(-1)[None] - 2 * center @ self.pos.T + (center ** 2).sum(-1, keepdim=True)
-        f = torch.exp(-dist2 / (2 * width[:, None] ** 2))
-        return f / f.sum(-1, keepdim=True) * dose[:, None]
+        f = torch.exp(-dist2.clamp_min(0) / (2 * width[:, None] ** 2))
+        return f / f.sum(-1, keepdim=True).clamp_min(1e-12) * dose[:, None]
 
     def forward(self, pieces, sample, B):
         """pieces: ids (T,), sample: which sample each piece belongs to (T,), B: number of samples."""
@@ -107,12 +108,19 @@ def batch(samples):
     """List of samples (each a list of ids) → input of the Neuron."""
     ids = [i for s in samples for i in s]
     owner = [k for k, s in enumerate(samples) for _ in s]
-    return torch.tensor(ids), torch.tensor(owner), len(samples)
+    return torch.tensor(ids, dtype=torch.long), torch.tensor(owner, dtype=torch.long), len(samples)
 
 
 if __name__ == "__main__":
     torch.manual_seed(0)
     for d in (2, 4, 8):
-        M = Hipercubo(d, n=2, steps=40).matrix()
-        print(f"{d}D · {2 ** d:>3} cells · {2 * d:>2} faces · energy that leaves: "
-              f"{M.sum(-1).min():.4f} to {M.sum(-1).max():.4f} (1 = all of it)")
+        h = Hipercubo(d, n=2)                            # the default steps, the ones Neuron uses
+        with torch.no_grad():
+            left = 1 - h.matrix().sum(-1)
+        print(f"{d}D · {2 ** d:>3} cells · {2 * d:>2} faces · {h.steps} steps · "
+              f"energy still inside at the end: at most {left.abs().max():.1e}")
+        assert left.abs().max() < 1e-4, "energy did not leave: raise steps"
+    ids, owner, B = batch([[3, 7], []])                  # an empty sample is allowed: it gets no energy
+    out = Neuron(d=4, classes=8, buckets=16)(ids, owner, B)
+    assert out.shape == (2, 8) and torch.isfinite(out).all()
+    print("batch with an empty sample: ok")
