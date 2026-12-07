@@ -3,7 +3,8 @@ Hipercubo: a neuron in which the class is the face the energy drains through.
 
 The neuron is a hypercube of cells in d dimensions (side n, n^d cells). Each
 cell splits the energy it receives among its 2d neighbours according to
-softmax(logits), the only parameters of the hypercube. Energy that crosses the
+softmax(logits), the only parameters of the hypercube (plus a tiny even leak,
+so that no closed loop can hold energy forever). Energy that crosses the
 border leaves through one of the 2d faces. The fraction that leaves through
 each face is the answer. There is no layer after it: face = class.
 
@@ -15,7 +16,7 @@ becomes a gaussian blob of energy, and the input is the sum of the blobs.
 Training. Everything is differentiable: the table learns where each piece
 lands, and the cells learn where to send the energy that lands on them.
 
-    python3 hipercubo.py        # checks that energy is conserved with the default steps
+    python3 hipercubo.py        # checks that all the energy leaves, even from a closed loop
 
 Same neuron as https://github.com/hipercubo-ai/hipercubo
 """
@@ -44,40 +45,50 @@ def step(e, p, d):
 
 
 class Hipercubo(nn.Module):
-    def __init__(self, d, n=2, steps=20):
+    """The hypercube. Energy keeps moving until it leaves; the whole trip is solved exactly.
+
+    leak: every cell sends at least this fraction of its energy evenly in all 2d
+    directions. A closed loop (two cells passing everything back and forth) could
+    otherwise hold energy forever; with the leak, all the energy always leaves and
+    the answer is a true split among the faces.
+    """
+
+    def __init__(self, d, n=2, leak=1e-4):
         super().__init__()
-        self.d, self.n, self.steps = d, n, steps
+        self.d, self.n, self.leak = d, n, leak
         self.logits = nn.Parameter(torch.randn((2 * d,) + (n,) * d) * 0.1)
+
+    def routing(self):
+        """Fraction each cell sends in each direction (2d, n, …, n)."""
+        return (1 - self.leak) * F.softmax(self.logits, 0) + self.leak / (2 * self.d)
+
+    def matrix(self):
+        """(cells, 2d): where the energy born in each cell drains to, over the whole trip.
+
+        Routing is linear in the energy, so one step is a matrix Q (cell → cell)
+        plus R (cell → face). Summing every step, the energy that leaves is
+        (I + Q + Q² + …) R = (I − Q)⁻¹ R: one linear solve, no step count.
+        """
+        cells = self.n ** self.d
+        eye = torch.eye(cells, device=self.logits.device, dtype=self.logits.dtype)
+        Q, R = step(eye.view(cells, *[self.n] * self.d), self.routing()[None], self.d)
+        M = torch.linalg.solve(eye - Q.reshape(cells, cells), R)
+        return M / M.sum(-1, keepdim=True)              # rows sum to 1 exactly; this only removes rounding
 
     def forward(self, e):
         """Fraction of the energy that leaves through each face (B, 2d)."""
         total = e.flatten(1).sum(-1, keepdim=True).clamp_min(1e-8)
-        p = F.softmax(self.logits, 0)[None]
-        score = e.new_zeros(e.shape[0], 2 * self.d)
-        for _ in range(self.steps):
-            e, left = step(e, p, self.d)
-            score = score + left
-        return score / total
-
-    def matrix(self):
-        """(cells, 2d): where the energy born in each cell drains to.
-
-        Routing is linear in the energy, so the whole trip compiles to a
-        matrix: one pass per batch instead of one per sample.
-        """
-        cells = self.n ** self.d
-        eye = torch.eye(cells, device=self.logits.device, dtype=self.logits.dtype)
-        return self(eye.view(cells, *[self.n] * self.d))
+        return e.flatten(1) @ self.matrix() / total
 
 
 class Neuron(nn.Module):
     """Pieces → blobs of energy → hypercube → faces."""
 
-    def __init__(self, d=8, n=2, steps=20, classes=16, buckets=200_000, spread=0.3):
+    def __init__(self, d=8, n=2, classes=16, buckets=200_000, spread=0.3, leak=1e-4):
         super().__init__()
         assert classes <= 2 * d, f"{classes} classes do not fit in the {2 * d} faces of a {d}D hypercube"
         self.d, self.n, self.classes = d, n, classes
-        self.hipercubo = Hipercubo(d, n, steps)
+        self.hipercubo = Hipercubo(d, n, leak)
         self.table = nn.Embedding(buckets, d + 2)        # per piece: center (d), width, dose
         with torch.no_grad():
             self.table.weight[:, :d].normal_(0, spread)
@@ -114,12 +125,16 @@ def batch(samples):
 if __name__ == "__main__":
     torch.manual_seed(0)
     for d in (2, 4, 8):
-        h = Hipercubo(d, n=2)                            # the default steps, the ones Neuron uses
-        with torch.no_grad():
-            left = 1 - h.matrix().sum(-1)
-        print(f"{d}D · {2 ** d:>3} cells · {2 * d:>2} faces · {h.steps} steps · "
-              f"energy still inside at the end: at most {left.abs().max():.1e}")
-        assert left.abs().max() < 1e-4, "energy did not leave: raise steps"
+        M = Hipercubo(d, n=2).matrix().detach()
+        print(f"{d}D · {2 ** d:>3} cells · {2 * d:>2} faces · energy that leaves: "
+              f"{M.sum(-1).min():.6f} to {M.sum(-1).max():.6f} (1 = all of it)")
+        assert (M.sum(-1) - 1).abs().max() < 1e-4
+    loop = Hipercubo(1, n=2)                             # two cells passing everything to each other
+    with torch.no_grad():
+        loop.logits[:] = torch.tensor([[20., -20.], [-20., 20.]])
+    M = loop.matrix().detach()
+    print(f"closed loop in 1D · energy that leaves: {M.sum(-1).min():.6f} (the leak lets it out)")
+    assert (M.sum(-1) - 1).abs().max() < 1e-4
     ids, owner, B = batch([[3, 7], []])                  # an empty sample is allowed: it gets no energy
     out = Neuron(d=4, classes=8, buckets=16)(ids, owner, B)
     assert out.shape == (2, 8) and torch.isfinite(out).all()
