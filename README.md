@@ -63,10 +63,17 @@ characters long.
 
 ## Run
 
-Make a list of source files (one path per line), then:
+The trained model, `model.pt` (7.7 MB, the one in `lib/hipercubo_codigo.js`),
+is in the repository, so `predict` works right after cloning:
 
 ```bash
 pip install torch numpy
+python3 programming.py predict 'SELECT * FROM users;'
+```
+
+To train it again, make a list of source files (one path per line), then:
+
+```bash
 find /path/to/code -type f -size +1k -size -200k > files.txt
 python3 programming.py data files.txt          # → data/train.jsonl, valid.jsonl, test.jsonl
 python3 programming.py train                   # ~8 min on CPU → model.pt
