@@ -72,7 +72,11 @@ class Hipercubo(nn.Module):
         cells = self.n ** self.d
         eye = torch.eye(cells, device=self.logits.device, dtype=self.logits.dtype)
         Q, R = step(eye.view(cells, *[self.n] * self.d), self.routing()[None], self.d)
-        M = torch.linalg.solve(eye - Q.reshape(cells, cells), R)
+        A = eye - Q.reshape(cells, cells)
+        if A.device.type == "mps":                      # no MPS gradient for solve yet: solve on the CPU
+            M = torch.linalg.solve(A.cpu(), R.cpu()).to(A.device)
+        else:
+            M = torch.linalg.solve(A, R)
         return M / M.sum(-1, keepdim=True)              # rows sum to 1 exactly; this only removes rounding
 
     def forward(self, e):
